@@ -1,12 +1,15 @@
 from datetime import datetime, timezone
 import sqlite3
 
+import altair as alt
+from src.optimization.frontier import risk_map
 import streamlit as st
 
 import pandas as pd
 
 from src.analytics.portfolio import build_portfolio
-from src.analytics.returns import analyze
+from src.analytics.returns import YEAR, analyze
+from src.optimization.markowitz import optimize
 from src.data.market_data import PERIODS, MarketDataError, get_prices
 
 st.set_page_config(page_title="Quantfolio", layout="wide")
@@ -126,3 +129,87 @@ st.caption("Historical simulation on the same complete intervals for every portf
            "All selected tickers, including SPY if selected, are investable assets.")
 if excluded:
     st.warning("Missing intervals are skipped. The ending value reflects only retained returns.")
+
+st.divider()
+st.header("Markowitz optimization")
+st.caption("In-sample comparison · Long-only · Fully invested · Daily rebalancing")
+st.info("Weights are fitted and evaluated on the same history. This is not an "
+        "out-of-sample backtest. The optimizer may allocate up to 100% to one asset.")
+rf = st.number_input("Annual risk-free rate (%)", value=0.0, step=0.25,
+                     help="Manual assumption in annual arithmetic units. Enter 4 for 4%.") / 100
+strategies = {"Equal weight": equal}
+if mode == "Custom":
+    strategies[mode] = selected
+for label, rate in [("Minimum variance", None), ("Maximum Sharpe", rf)]:
+    try:
+        optimum = optimize(stats.simple.mean() * YEAR, stats.covariance, risk_free=rate)
+        strategies[label] = build_portfolio(stats.simple, capital, optimum)
+    except ValueError as exc:
+        st.warning(f"{label} · {exc}")
+
+comparison = pd.DataFrame({
+    name: {
+        "Annual mean": p.annual_mean,
+        "Annual volatility": p.annual_volatility,
+        "Sharpe": ((p.annual_mean - rf) / p.annual_volatility
+                   if p.annual_volatility > 1e-10 else float("nan")),
+        "Ending value": p.wealth.iloc[-1],
+    } for name, p in strategies.items()
+}).T
+st.dataframe(comparison.style.format({"Annual mean": "{:.2%}", "Annual volatility": "{:.2%}",
+                                     "Sharpe": "{:.3f}", "Ending value": "${:,.2f}"},
+                                    na_rep="Undefined"))
+st.subheader("Target weights")
+targets = pd.DataFrame({name: p.allocation["Weight"] for name, p in strategies.items()})
+st.dataframe(targets.style.format("{:.2%}"))
+st.download_button("Download strategy weights", targets.to_csv().encode(),
+                   file_name="strategy_weights.csv", mime="text/csv")
+curves = pd.DataFrame({name: p.wealth for name, p in strategies.items()})
+curves.loc[result.aligned.index[first]] = capital
+st.line_chart(curves.sort_index())
+
+st.divider()
+st.header("Efficient frontier & Monte Carlo")
+st.caption("Each dot represents a different allocation using the same historical "
+           "estimates. Random weights are sampled uniformly over long-only portfolios. "
+           "These are not simulated future price paths.")
+if len(symbols) < 2:
+    st.info("Select at least two assets to compare allocations.")
+else:
+    left, right = st.columns(2)
+    count = left.selectbox("Random portfolios", [500, 1000, 2000, 4000], index=2)
+    seed = right.number_input("Random seed", min_value=0, max_value=2147483647, value=42)
+    try:
+        frontier, cloud = risk_map(stats.simple.mean() * YEAR, stats.covariance,
+                                   samples=count, seed=seed)
+    except ValueError as exc:
+        st.warning(str(exc))
+    else:
+        x, y = "Annual volatility", "Annual mean"
+        tips = [alt.Tooltip(col + ":Q", format=".2%") for col in (x, y)]
+        axes = dict(x=alt.X(x + ":Q", axis=alt.Axis(format=".1%"),
+                          scale=alt.Scale(zero=False)),
+                    y=alt.Y(y + ":Q", axis=alt.Axis(format=".1%"),
+                          scale=alt.Scale(zero=False)))
+        dots = alt.Chart(cloud[[x, y]]).mark_circle(
+            size=18, opacity=.24, color="#7294bf").encode(**axes, tooltip=tips)
+        edge = alt.Chart(frontier[[x, y]]).mark_line(
+            point=True, color="#00a58b", strokeWidth=3).encode(
+                **axes, order=alt.Order(y + ":Q"), tooltip=tips)
+        markers = alt.Chart(comparison[[x, y]].rename_axis("Strategy").reset_index()
+                            ).mark_point(filled=True, size=145, stroke="white").encode(
+            **axes, color=alt.Color("Strategy:N", scale=alt.Scale(
+                range=["#ed8c24", "#ad65db", "#d54257", "#2665d7"])),
+            tooltip=["Strategy:N", *tips])
+        st.altair_chart((dots + edge + markers).properties(height=420).interactive(),
+                        width='stretch')
+        st.caption("Green shows the lowest volatility for each target mean from "
+                   "minimum variance to the highest attainable mean. Overlapping "
+                   "strategies share a marker location. Change the seed to redraw only the dots.")
+        if len(frontier) == 1:
+            st.info("Only one distinct efficient point was found.")
+        with st.expander("Frontier allocations"):
+            st.dataframe(frontier.style.format("{:.2%}"))
+        for label, frame in [("Frontier", frontier), ("Monte Carlo", cloud)]:
+            st.download_button(f"Download {label} portfolios", frame.to_csv(index=False).encode(),
+                               file_name=label.lower().replace(" ", "_") + ".csv", mime="text/csv")
