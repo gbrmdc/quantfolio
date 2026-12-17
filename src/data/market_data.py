@@ -24,6 +24,7 @@ class Snapshot:
     fetched_at: float
     cached: bool
     dropped_dates: int
+    aligned: pd.DataFrame
 
 
 def normalize(tickers):
@@ -45,7 +46,7 @@ def download(symbols, period):
     )
 
 
-def clean_prices(raw, symbols):
+def _align(raw, symbols):
     if raw is None or raw.empty or "Close" not in raw:
         raise MarketDataError("No prices returned. Check the symbols or try again later.")
     close = raw["Close"]
@@ -59,9 +60,14 @@ def clean_prices(raw, symbols):
                               + ". Check the symbols or retry later.")
     close.index = pd.to_datetime(close.index, errors="coerce")
     valid = close.loc[close.index.notna()].sort_index()
-    valid = valid.loc[~valid.index.duplicated(keep="last")].dropna()
-    if len(valid) < 2:
+    valid = valid.loc[~valid.index.duplicated(keep="last")]
+    if len(valid.dropna()) < 2:
         raise MarketDataError("Fewer than two shared trading dates. Try another period.")
+    return valid
+
+
+def clean_prices(raw, symbols):
+    valid = _align(raw, symbols).dropna()
     return valid, len(raw) - len(valid)
 
 
@@ -69,7 +75,7 @@ def get_prices(tickers, period, *, refresh=False, db=DB, fetch=download):
     symbols = normalize(tickers)
     if period not in PERIODS:
         raise MarketDataError("Unsupported period.")
-    key = "adjusted-daily-v1|" + period + "|" + ",".join(sorted(symbols))
+    key = "adjusted-daily-v2|" + period + "|" + ",".join(sorted(symbols))
     db = Path(db)
     db.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(db)) as conn:
@@ -78,20 +84,17 @@ def get_prices(tickers, period, *, refresh=False, db=DB, fetch=download):
         row = conn.execute("SELECT fetched, dropped, payload FROM snapshots WHERE id=?",
                            (key,)).fetchone()
         if not refresh and row and 0 <= time.time() - row[0] < 3600:
-            prices = pd.read_csv(
-                                    StringIO(row[2]),
-                                    index_col=0,
-                                    parse_dates=[0],
-                                )
-            return Snapshot(prices[symbols], row[0], True, row[1])
+            prices = pd.read_csv(StringIO(row[2]), index_col=0, parse_dates=[0])[symbols]
+            return Snapshot(prices.dropna(), row[0], True, row[1], prices)
         try:
             raw = fetch(symbols, period)
         except Exception as exc:
             raise MarketDataError("Market provider unavailable. Please retry.") from exc
-        prices, dropped = clean_prices(raw, symbols)
+        prices = _align(raw, symbols)
+        dropped = len(raw) - len(prices.dropna())
         now = time.time()
         with conn:
             conn.execute("DELETE FROM snapshots WHERE fetched <= ?", (now - 3600,))
             conn.execute("INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?, ?)",
                          (key, now, dropped, prices.to_csv()))
-        return Snapshot(prices, now, False, dropped)
+        return Snapshot(prices.dropna(), now, False, dropped, prices)

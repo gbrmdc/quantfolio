@@ -3,6 +3,7 @@ import sqlite3
 
 import streamlit as st
 
+from src.analytics.returns import analyze
 from src.data.market_data import PERIODS, MarketDataError, get_prices
 
 st.set_page_config(page_title="Quantfolio", layout="wide")
@@ -46,3 +47,33 @@ st.caption(f"Each series starts at $100 on {prices.index[0]:%Y-%m-%d}. "
 st.line_chart(prices.div(prices.iloc[0]).mul(100))
 with st.expander("Adjusted closing prices (USD)"):
     st.dataframe(prices.iloc[::-1].round(2))
+
+st.divider()
+st.subheader("Risk & return")
+try:
+    stats = analyze(result.aligned)
+except ValueError as exc:
+    st.info(str(exc))
+    st.stop()
+
+n = len(stats.simple)
+excluded = len(result.aligned) - 1 - n
+st.caption(f"{n} shared returns · {excluded} excluded intervals · 252 periods per year")
+if excluded:
+    st.info("The price chart spans all shared prices. Statistics compound only complete "
+            "intervals, so cumulative returns may differ from the chart.")
+st.dataframe(stats.summary.style.format("{:.2%}"))
+st.caption("Annualized growth compounds historical returns. The arithmetic mean scales "
+           "the daily average by 252. Neither is a forecast.")
+view = st.radio("Matrix based on simple returns", ["Correlation", "Annualized covariance"],
+                horizontal=True)
+if view == "Correlation":
+    st.dataframe(stats.correlation.style.format("{:.3f}", na_rep="Undefined"))
+else:
+    st.dataframe(stats.covariance.style.format("{:.6f}"))
+with st.expander("Daily returns"):
+    kind = st.radio("Return type", ["Simple", "Log"], horizontal=True)
+    daily = stats.simple if kind == "Simple" else stats.log
+    st.dataframe(daily.iloc[::-1].style.format("{:.4%}"))
+    st.download_button("Download daily returns", daily.to_csv().encode(),
+                       file_name=f"{kind.lower()}_returns.csv", mime="text/csv")
