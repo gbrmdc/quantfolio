@@ -3,6 +3,9 @@ import sqlite3
 
 import streamlit as st
 
+import pandas as pd
+
+from src.analytics.portfolio import build_portfolio
 from src.analytics.returns import analyze
 from src.data.market_data import PERIODS, MarketDataError, get_prices
 
@@ -77,3 +80,49 @@ with st.expander("Daily returns"):
     st.dataframe(daily.iloc[::-1].style.format("{:.4%}"))
     st.download_button("Download daily returns", daily.to_csv().encode(),
                        file_name=f"{kind.lower()}_returns.csv", mime="text/csv")
+
+st.divider()
+st.header("Portfolio builder")
+st.caption("Long-only · Daily rebalancing · Fractional holdings · No fees or taxes")
+capital = st.number_input("Initial capital (USD)", min_value=0.01, value=10000.0, step=100.0)
+mode = st.radio("Allocation", ["Equal weight", "Custom"], horizontal=True)
+symbols = list(stats.simple.columns)
+equal = build_portfolio(stats.simple, capital)
+selected = equal
+if mode == "Custom":
+    base, remainder = divmod(10000, len(symbols))
+    fields = st.columns(min(4, len(symbols)))
+    weights = {}
+    for i, ticker in enumerate(symbols):
+        percent = fields[i % len(fields)].number_input(
+            f"{ticker} (%)", min_value=0.0, max_value=100.0,
+            value=(base + int(i < remainder)) / 100, step=0.01,
+            key=f"weight_{','.join(symbols)}_{ticker}",
+        )
+        weights[ticker] = round(percent, 2) / 100
+    st.caption(f"Allocated {sum(weights.values()):.2%}")
+    try:
+        selected = build_portfolio(stats.simple, capital, weights)
+    except ValueError as exc:
+        st.warning(str(exc))
+        st.stop()
+
+a, b, c = st.columns(3)
+a.metric("Ending value", f"${selected.wealth.iloc[-1]:,.2f}",
+         f"{selected.wealth.iloc[-1] / capital - 1:.2%}")
+b.metric("Annualized arithmetic mean", f"{selected.annual_mean:.2%}")
+c.metric("Annualized volatility", f"{selected.annual_volatility:.2%}")
+st.dataframe(selected.allocation.style.format({"Weight": "{:.2%}", "Target USD": "${:,.2f}"}))
+st.download_button("Download target allocation", selected.allocation.to_csv().encode(),
+                   file_name="allocation.csv", mime="text/csv")
+st.subheader("Portfolio value (USD)")
+paths = pd.DataFrame({"Equal weight": equal.wealth})
+if mode == "Custom":
+    paths["Custom"] = selected.wealth
+first = result.aligned.index.get_loc(paths.index[0]) - 1
+paths.loc[result.aligned.index[first]] = capital
+st.line_chart(paths.sort_index())
+st.caption("Historical simulation on the same complete intervals for every portfolio. "
+           "All selected tickers, including SPY if selected, are investable assets.")
+if excluded:
+    st.warning("Missing intervals are skipped. The ending value reflects only retained returns.")
