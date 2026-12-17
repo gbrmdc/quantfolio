@@ -7,10 +7,11 @@ import streamlit as st
 
 import pandas as pd
 
+from src.analytics.benchmark import capm, matched_returns
 from src.analytics.portfolio import build_portfolio
 from src.analytics.returns import YEAR, analyze
 from src.optimization.markowitz import optimize
-from src.data.market_data import PERIODS, MarketDataError, get_prices
+from src.data.market_data import PERIODS, MarketDataError, get_prices, normalize
 
 st.set_page_config(page_title="Quantfolio", layout="wide")
 st.title("Quantfolio")
@@ -21,6 +22,8 @@ with st.sidebar:
                             default=["AAPL", "MSFT", "NVDA", "SPY"])
     extra = st.text_input("Additional tickers, comma-separated", placeholder="V, BRK-B")
     period = st.selectbox("Historical period", PERIODS, index=3)
+    proxy = st.text_input("Benchmark ticker", value="SPY",
+                          help="Used for comparison only unless also selected in Assets.")
     refresh = st.button("Refresh prices")
 assets += [item for item in extra.split(",") if item.strip()]
 if not assets:
@@ -213,3 +216,57 @@ else:
         for label, frame in [("Frontier", frontier), ("Monte Carlo", cloud)]:
             st.download_button(f"Download {label} portfolios", frame.to_csv(index=False).encode(),
                                file_name=label.lower().replace(" ", "_") + ".csv", mime="text/csv")
+
+st.divider()
+st.header("CAPM & benchmark")
+try:
+    ticker = normalize([proxy])[0]
+    if ticker in symbols:
+        benchmark = result.aligned[ticker]
+        st.caption(f"{ticker} is both the benchmark and an investable asset in this basket.")
+    else:
+        benchmark = get_prices([ticker], period, refresh=refresh).aligned[ticker]
+        st.caption(f"{ticker} is used only for comparison. Portfolio weights are unchanged.")
+    portfolio_daily = pd.DataFrame({name: p.daily for name, p in strategies.items()})
+    matched, market, start = matched_returns(result.aligned, benchmark, portfolio_daily)
+    metrics = capm(matched, market, rf)
+except (MarketDataError, ValueError) as exc:
+    st.warning(f"Benchmark unavailable · {exc}")
+except (sqlite3.Error, OSError):
+    st.warning("Cannot access the benchmark cache. Check the data directory.")
+else:
+    st.caption(f"{ticker} · {start:%Y-%m-%d} to {market.index[-1]:%Y-%m-%d} · "
+               f"{len(market)} shared returns · Annual risk-free rate {rf:.2%}")
+    if len(market) < n:
+        st.info(f"Excluded {n - len(market)} portfolio intervals without matching "
+                "benchmark data. Results below may differ from the full sample above.")
+    a, b, c = st.columns(3)
+    a.metric(f"{ticker} annual mean", f"{market.mean() * YEAR:.2%}")
+    b.metric(f"{ticker} annual volatility", f"{market.std() * YEAR**0.5:.2%}")
+    c.metric("Historical market premium", f"{market.mean() * YEAR - rf:.2%}")
+    percent = {"Annual mean", "CAPM return", "Jensen's alpha", "Tracking error", "R²"}
+    formats = {key: "{:.2%}" if key in percent else "{:.3f}" for key in metrics}
+    st.dataframe(metrics.style.format(formats, na_rep="Undefined"))
+    st.caption("CAPM return uses the historical benchmark premium and the annual "
+               "arithmetic rate above. Jensen's alpha is the annual mean minus that "
+               "CAPM return. These in-sample estimates are not forecasts.")
+    with st.expander("How to read the comparison"):
+        st.write("Beta measures sensitivity to the benchmark. Correlation shows the "
+                 "direction and strength of the linear relationship. R² is the share "
+                 "of portfolio return variance explained by a regression with an intercept.")
+        st.write("Tracking error is the annualized standard deviation of daily returns "
+                 "relative to the benchmark. The information ratio divides annualized "
+                 "active mean by tracking error. Undefined indicates a zero denominator.")
+    st.subheader(f"Growth of $100 vs {ticker}")
+    growth = matched.copy()
+    growth[f"Benchmark ({ticker})"] = market
+    growth = (1 + growth).cumprod() * 100
+    growth.loc[start] = 100.0
+    growth = growth.sort_index()
+    st.line_chart(growth)
+    st.caption("Fixed strategy weights from the full sample, rebalanced daily. "
+               "Only shared intervals are compounded.")
+    st.download_button("Download benchmark metrics", metrics.to_csv().encode(),
+                       file_name=f"capm_{ticker}.csv", mime="text/csv")
+    st.download_button("Download growth comparison", growth.to_csv(index_label="Date").encode(),
+                       file_name=f"growth_{ticker}.csv", mime="text/csv")
