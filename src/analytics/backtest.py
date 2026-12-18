@@ -3,11 +3,12 @@ import numpy as np
 import pandas as pd
 
 from src.analytics.returns import YEAR
+from src.optimization.guided import GuidedError
 from src.optimization.markowitz import optimize
 
 
 def backtest(prices, benchmark, *, window=126, months=3, bps=10,
-             capital=10000, rate=0, custom=None):
+             capital=10000, rate=0, custom=None, mandate=None):
     """Fit through the preceding close, trade at today's close, then earn returns."""
     if (not isinstance(window, int) or window < 2 or months not in (1, 3, 6)
             or not 0 <= bps <= 1000 or not np.isfinite([capital, rate]).all()
@@ -38,6 +39,8 @@ def backtest(prices, benchmark, *, window=126, months=3, bps=10,
         fixed["Custom"] = w
     label = f"Benchmark ({benchmark.name})"
     models = [*fixed, "Minimum variance", "Maximum Sharpe", label]
+    if mandate is not None:
+        models.insert(-1, "Guided")
     start = window + 1
     equity = np.full((len(dates) - start, len(models)), float(capital))
     holdings = {}
@@ -51,6 +54,11 @@ def backtest(prices, benchmark, *, window=126, months=3, bps=10,
             train = returns.iloc[i - window - 1:i - 1, :-1]
             mean, cov = train.mean() * YEAR, train.cov() * YEAR
             targets = fixed.copy()
+            if mandate is not None:
+                try:
+                    targets["Guided"] = mandate.solve(mean, cov).to_numpy()
+                except GuidedError as exc:
+                    raise GuidedError(f"{today.date()} · {exc}") from exc
             reasons = {}
             for strategy, rf in [("Minimum variance", None), ("Maximum Sharpe", rate)]:
                 try:
