@@ -8,6 +8,7 @@ import streamlit as st
 
 import pandas as pd
 
+from src.reporting.pdf import build_pdf
 from src.analytics.backtest import backtest
 from src.analytics.benchmark import capm, matched_returns
 from src.analytics.risk import risk_report
@@ -233,6 +234,7 @@ curves.loc[result.aligned.index[first]] = capital
 st.line_chart(curves.sort_index())
 
 st.divider()
+frontier = cloud = metrics = growth = summary = None
 st.header("Efficient frontier & Monte Carlo")
 st.caption("Each dot represents a different allocation using the same historical "
            "estimates. Random weights are sampled uniformly over long-only portfolios. "
@@ -442,3 +444,41 @@ else:
             st.download_button(f"Download backtest {key}",
                                frame.to_csv(index=key != "trades").encode(),
                                file_name=f"backtest_{key}.csv", mime="text/csv")
+
+st.divider()
+st.header("Portfolio report")
+st.caption("12 pages in English · Current allocation, comparisons, risk and walk-forward results")
+if st.button("Generate PDF report"):
+    profile_text = ""
+    if guided:
+        profile_text = (
+            f"{profile} / {horizon}. Risk penalty {mandate.penalty:g}. "
+            f"Volatility ceiling {ceiling}%. Maximum per ETF {cap}%. "
+            f"Preferred ({floor}% minimum each): {', '.join(mandate.preferred) or 'none'}. "
+            f"Excluded: {', '.join(blocked) or 'none'}."
+        )
+    availability = [f"{excluded} incomplete in-sample intervals excluded."]
+    for name in ("Minimum variance", "Maximum Sharpe"):
+        if name not in comparison.index:
+            availability.append(f"{name} unavailable in sample.")
+    test_block = None
+    if summary is not None:
+        test_block = (summary, paths_bt,
+                      f"{window} training returns / {frequency} / {fee} bps / "
+                      f"{paths_bt.index[0]:%d %b %Y} to {paths_bt.index[-1]:%d %b %Y}.",
+                      len(failures))
+        availability.append(f"{len(shared)-len(common)} unmatched test input dates removed.")
+    with st.spinner("Preparing portfolio report…"):
+        pdf_bytes = build_pdf(
+            mode=mode, capital=capital, risk_free=rf, confidence=confidence,
+            correlation=stats.correlation, targets=targets, comparison=comparison,
+            curves=curves, risk=report, drawdowns=underwater, profile=profile_text,
+            source=f"Yahoo Finance adjusted closes via yfinance. Basket retrieved "
+                   f"{stamp:%d %b %Y at %H:%M UTC}. Period: {period}. "
+                   f"Requested benchmark: {proxy.strip().upper()[:20]}.",
+            frontier=(frontier, cloud, seed) if frontier is not None else None,
+            capm=(metrics, growth) if metrics is not None else None,
+            backtest=test_block, notes=availability)
+    st.download_button("Download portfolio report", pdf_bytes,
+                       file_name=f"Quantfolio_{prices.index[-1]:%Y%m%d}.pdf",
+                       mime="application/pdf", on_click="ignore")
