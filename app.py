@@ -8,6 +8,7 @@ import streamlit as st
 import pandas as pd
 
 from src.analytics.benchmark import capm, matched_returns
+from src.analytics.risk import risk_report
 from src.analytics.portfolio import build_portfolio
 from src.analytics.returns import YEAR, analyze
 from src.optimization.markowitz import optimize
@@ -270,3 +271,48 @@ else:
                        file_name=f"capm_{ticker}.csv", mime="text/csv")
     st.download_button("Download growth comparison", growth.to_csv(index_label="Date").encode(),
                        file_name=f"growth_{ticker}.csv", mime="text/csv")
+
+st.divider()
+st.header("Risk management")
+st.caption("Full portfolio sample · One-day loss estimates · Fixed weights · In-sample")
+confidence = st.radio("Confidence level", [95, 99], format_func=lambda x: f"{x}%",
+                      horizontal=True)
+risk_daily = pd.DataFrame({name: p.daily for name, p in strategies.items()})
+report, underwater = risk_report(risk_daily, confidence, rf)
+mass = len(risk_daily) * (100 - confidence) / 100
+st.caption(f"{len(risk_daily)} returns · Tail size equivalent to {mass:.2f} observations "
+           f"· Annual Sortino target {rf:.2%}")
+if mass < 5:
+    st.warning("Fewer than five observations in the effective tail. Historical estimates "
+               "are sensitive to individual days. Consider a longer period.")
+loss_cols = list(report.columns[:4])
+st.subheader(f"One-day losses at {confidence}% confidence")
+st.caption("Positive values indicate losses. Negative values indicate gains. "
+           "VaR is a threshold. CVaR is the average loss in the worst tail.")
+st.dataframe(report[loss_cols].style.format("{:.2%}"))
+with st.expander(f"Loss estimates on the initial capital of ${capital:,.2f}"):
+    st.dataframe((report[loss_cols] * capital).style.format("${:,.2f}"))
+st.subheader("Downside risk & performance")
+st.dataframe(report.drop(columns=loss_cols).style.format({
+    "Max drawdown": "{:.2%}", "Downside deviation": "{:.2%}",
+    "Sortino": "{:.3f}", "Calmar": "{:.3f}"}, na_rep="Undefined"))
+st.caption("Max drawdown shows the magnitude of the worst decline. "
+           "The chart shows each decline below the running peak.")
+underwater.loc[result.aligned.index[first]] = 0.0
+underwater = underwater.sort_index()
+st.line_chart(underwater * 100, y_label="Drawdown (%)")
+with st.expander("Calculation details"):
+    st.write("Historical VaR uses the empirical loss quantile. CVaR averages the worst "
+             "tail, weighting the boundary observation proportionally. Normal estimates "
+             "use the sample daily mean and standard deviation.")
+    st.write("Downside deviation uses all observations and shortfalls below the annual "
+             "risk-free rate divided by 252. Sortino divides annual arithmetic excess "
+             "return by annualized downside deviation. Calmar divides annualized compound "
+             "growth over this sample by maximum drawdown. Zero denominators are undefined.")
+    st.write("CSV values are decimals. Missing intervals are skipped. The starting capital "
+             "counts as the first peak. Historical estimates do not guarantee future outcomes.")
+st.download_button("Download risk metrics", report.assign(
+    confidence_pct=confidence, annual_target=rf, observations=len(risk_daily)
+).to_csv().encode(), file_name=f"risk_{confidence}.csv", mime="text/csv")
+st.download_button("Download drawdowns", underwater.to_csv(index_label="Date").encode(),
+                   file_name="drawdowns.csv", mime="text/csv")
