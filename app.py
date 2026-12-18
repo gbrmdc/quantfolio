@@ -7,6 +7,7 @@ import streamlit as st
 
 import pandas as pd
 
+from src.analytics.backtest import backtest
 from src.analytics.benchmark import capm, matched_returns
 from src.analytics.risk import risk_report
 from src.analytics.portfolio import build_portfolio
@@ -220,6 +221,7 @@ else:
 
 st.divider()
 st.header("CAPM & benchmark")
+benchmark = None
 try:
     ticker = normalize([proxy])[0]
     if ticker in symbols:
@@ -316,3 +318,59 @@ st.download_button("Download risk metrics", report.assign(
 ).to_csv().encode(), file_name=f"risk_{confidence}.csv", mime="text/csv")
 st.download_button("Download drawdowns", underwater.to_csv(index_label="Date").encode(),
                    file_name="drawdowns.csv", mime="text/csv")
+
+st.divider()
+st.header("Walk-forward backtest")
+st.caption("Out-of-sample · Rolling training window · Buy-and-hold benchmark")
+if benchmark is None:
+    st.info("Enter a valid benchmark to run this comparison.")
+else:
+    a, b, c = st.columns(3)
+    window = a.selectbox("Training returns", [63, 126, 252, 504], index=1)
+    frequency = b.selectbox("Rebalance", ["Monthly", "Quarterly", "Semiannual"], index=1)
+    months = {"Monthly": 1, "Quarterly": 3, "Semiannual": 6}[frequency]
+    fee = c.number_input("Cost (basis points)", min_value=0, max_value=1000, value=10,
+                         help="10 bps = 0.10% of one-way turnover.")
+    shared = result.aligned.join(benchmark.rename("_proxy"), how="outer")
+    common = shared.dropna()
+    if len(common) < len(shared):
+        st.warning(f"Excluded {len(shared) - len(common)} dates without shared closes. "
+                   "Returns span gaps. Long gaps may distort annualized volatility.")
+    with st.expander("Execution and cost assumptions"):
+        st.write("Fit through the previous close. Trade at the next close, then let "
+                 "weights drift. Reset on the first shared close of each new calendar "
+                 "period. The first and last periods can be partial.")
+        st.write("All portfolios pay entry costs. Later fees apply to half the sum of "
+                 "absolute weight changes from drifted holdings. No exit fee. The first "
+                 "net interval includes entry costs. Volatility uses 252 intervals per year.")
+        st.write("The asset list, custom weights and risk-free rate are fixed assumptions. "
+                 "Choosing them using later information can bias results. No tax, spread "
+                 "or slippage beyond the stated fee. No historical index membership filter.")
+    if len(common) < window + 32:
+        st.info(f"Need {window + 32} shared closes for at least 30 test returns. "
+                f"Found {len(common)}. Increase the historical period or shorten training.")
+    else:
+        with st.spinner("Rebalancing portfolios…"):
+            summary, paths_bt, trades = backtest(
+                result.aligned, benchmark, window=window, months=months, bps=fee,
+                capital=capital, rate=rf, custom=weights if mode == "Custom" else None)
+        st.caption(f"Initial training through {common.index[window]:%Y-%m-%d} · "
+                   f"Test {paths_bt.index[0]:%Y-%m-%d} to {paths_bt.index[-1]:%Y-%m-%d} · "
+                   f"{len(paths_bt)-1} net returns · {ticker} benchmark")
+        failures = trades[trades["Reason"] != ""]
+        if len(failures):
+            st.warning(f"{len(failures)} optimization attempts were unavailable. "
+                       "The strategy uses equal weights at entry or keeps existing "
+                       "holdings later. See the trading log for dates and reasons.")
+        st.dataframe(summary.style.format({
+            k: "${:,.2f}" if k.endswith("USD") else "{:.2%}" for k in summary}))
+        st.caption("Turnover is cumulative and excludes entry. Costs include entry.")
+        st.subheader("Net portfolio value (USD)")
+        st.line_chart(paths_bt)
+        with st.expander("Trading log and target weights"):
+            st.dataframe(trades)
+        for key, frame in [("summary", summary), ("equity", paths_bt.rename_axis("Date")),
+                           ("trades", trades)]:
+            st.download_button(f"Download backtest {key}",
+                               frame.to_csv(index=key != "trades").encode(),
+                               file_name=f"backtest_{key}.csv", mime="text/csv")
