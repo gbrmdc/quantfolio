@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import sqlite3
 
 import altair as alt
+from src.optimization.guided import SECTORS, PROFILES, HORIZONS, Mandate, GuidedError
 from src.optimization.frontier import risk_map
 import streamlit as st
 
@@ -19,10 +20,29 @@ st.set_page_config(page_title="Quantfolio", layout="wide")
 st.title("Quantfolio")
 st.caption("Market data  /  US stocks & ETFs  /  USD")
 with st.sidebar:
-    assets = st.multiselect("Assets", ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA",
-                            "META", "TSLA", "JPM", "KO", "SPY"],
-                            default=["AAPL", "MSFT", "NVDA", "SPY"])
-    extra = st.text_input("Additional tickers, comma-separated", placeholder="V, BRK-B")
+    guided = st.radio("Portfolio mode", ["Manual", "Guided"]) == "Guided"
+    mandate = None
+    if guided:
+        st.caption("US equity sectors only. Profiles are relative to this universe.")
+        profile = st.selectbox("Risk profile", list(PROFILES), index=1)
+        horizon = st.selectbox("Investment horizon", list(HORIZONS), index=1)
+        _, vol_default, cap_default = PROFILES[profile]
+        ceiling = st.slider("Annual volatility ceiling (%)", 1, 100, vol_default,
+                            key="vol_"+profile)
+        cap = st.slider("Maximum per ETF (%)", 5, 100, cap_default, key="cap_"+profile)
+        blocked = st.multiselect("Exclude sectors", list(SECTORS))
+        universe = [k for k in SECTORS if k not in blocked]
+        favorites = st.multiselect("Preferred sectors", universe)
+        floor = st.slider("Minimum per preferred ETF (%)", 1, cap, min(10, cap)) if favorites else 0
+        assets = [SECTORS[k] for k in universe]
+        mandate = Mandate(profile, horizon, ceiling/100, cap/100,
+                          tuple(SECTORS[k] for k in favorites), floor/100)
+        extra = ""
+    else:
+        assets = st.multiselect("Assets", ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA",
+                                "META", "TSLA", "JPM", "KO", "SPY"],
+                                default=["AAPL", "MSFT", "NVDA", "SPY"])
+        extra = st.text_input("Additional tickers, comma-separated", placeholder="V, BRK-B")
     period = st.selectbox("Historical period", PERIODS, index=3)
     proxy = st.text_input("Benchmark ticker", value="SPY",
                           help="Used for comparison only unless also selected in Assets.")
@@ -93,10 +113,48 @@ st.divider()
 st.header("Portfolio builder")
 st.caption("Long-only · Daily rebalancing · Fractional holdings · No fees or taxes")
 capital = st.number_input("Initial capital (USD)", min_value=0.01, value=10000.0, step=100.0)
-mode = st.radio("Allocation", ["Equal weight", "Custom"], horizontal=True)
+mode = "Guided" if guided else st.radio("Allocation", ["Equal weight", "Custom"], horizontal=True)
 symbols = list(stats.simple.columns)
 equal = build_portfolio(stats.simple, capital)
 selected = equal
+if guided:
+    st.subheader(f"{profile} · {horizon}")
+    st.caption("Illustrative equity-only model. Limits apply to Guided targets only. "
+               "Estimated volatility can differ from realized risk.")
+    with st.expander("How the allocation works"):
+        st.write("Maximize historical annual mean minus half the annual variance times "
+                 f"a risk penalty of {mandate.penalty:g}. Profile penalties are 12, 6 and 3 "
+                 "from conservative to aggressive. Horizon multipliers are 1.5, 1 and 0.75 "
+                 "from shortest to longest. These are illustrative assumptions.")
+        st.write("Exclusions remove sector funds from the universe. A preference sets a "
+                 "minimum for each selected ETF. The benchmark remains independent.")
+    try:
+        allocation = mandate.solve(stats.simple.mean() * YEAR, stats.covariance)
+        selected = build_portfolio(stats.simple, capital, allocation)
+    except GuidedError as exc:
+        st.warning(str(exc))
+        st.stop()
+    a, b, c = st.columns(3)
+    a.metric("Estimated volatility / limit", f"{selected.annual_volatility:.2%} / {ceiling}%")
+    b.metric("Largest weight / cap", f"{allocation.max():.2%} / {cap}%")
+    c.metric("Funds above 0.01%", int((allocation > .0001).sum()))
+    details = selected.allocation.copy()
+    labels = {v: k for k, v in SECTORS.items()}
+    details.insert(0, "Sector", [labels[t] for t in details.index])
+    details["Minimum"] = [floor/100 if t in mandate.preferred else 0 for t in details.index]
+    details["Cap"] = mandate.cap
+    details["Mean contribution"] = allocation * stats.simple.mean() * YEAR
+    var = selected.annual_volatility ** 2
+    details["Risk share"] = allocation * (stats.covariance @ allocation) / var if var > 1e-14 else float("nan")
+    st.caption("Risk share is each ETF's contribution to portfolio variance. A negative "
+               "share indicates diversification. Mean contributions sum to the annual mean.")
+    st.dataframe(details.sort_values("Weight", ascending=False).style.format({
+        k: "${:,.2f}" if k == "Target USD" else "{:.2%}" for k in details if k != "Sector"
+    }, na_rep="Undefined"))
+    st.download_button("Download guided allocation", details.assign(
+        profile=profile, horizon=horizon, volatility_limit=mandate.volatility,
+        penalty=mandate.penalty, exclusions=", ".join(blocked), period=period
+    ).to_csv().encode(), file_name="guided.csv", mime="text/csv")
 if mode == "Custom":
     base, remainder = divmod(10000, len(symbols))
     fields = st.columns(min(4, len(symbols)))
@@ -120,13 +178,14 @@ a.metric("Ending value", f"${selected.wealth.iloc[-1]:,.2f}",
          f"{selected.wealth.iloc[-1] / capital - 1:.2%}")
 b.metric("Annualized arithmetic mean", f"{selected.annual_mean:.2%}")
 c.metric("Annualized volatility", f"{selected.annual_volatility:.2%}")
-st.dataframe(selected.allocation.style.format({"Weight": "{:.2%}", "Target USD": "${:,.2f}"}))
+if not guided:
+    st.dataframe(selected.allocation.style.format({"Weight": "{:.2%}", "Target USD": "${:,.2f}"}))
 st.download_button("Download target allocation", selected.allocation.to_csv().encode(),
                    file_name="allocation.csv", mime="text/csv")
 st.subheader("Portfolio value (USD)")
 paths = pd.DataFrame({"Equal weight": equal.wealth})
-if mode == "Custom":
-    paths["Custom"] = selected.wealth
+if mode != "Equal weight":
+    paths[mode] = selected.wealth
 first = result.aligned.index.get_loc(paths.index[0]) - 1
 paths.loc[result.aligned.index[first]] = capital
 st.line_chart(paths.sort_index())
@@ -143,7 +202,7 @@ st.info("Weights are fitted and evaluated on the same history. This is not an "
 rf = st.number_input("Annual risk-free rate (%)", value=0.0, step=0.25,
                      help="Manual assumption in annual arithmetic units. Enter 4 for 4%.") / 100
 strategies = {"Equal weight": equal}
-if mode == "Custom":
+if mode != "Equal weight":
     strategies[mode] = selected
 for label, rate in [("Minimum variance", None), ("Maximum Sharpe", rf)]:
     try:
@@ -208,7 +267,8 @@ else:
             tooltip=["Strategy:N", *tips])
         st.altair_chart((dots + edge + markers).properties(height=420).interactive(),
                         width='stretch')
-        st.caption("Green shows the lowest volatility for each target mean from "
+        st.caption("The frontier and random portfolios use only long-only and full-investment constraints. "
+                   "Green shows the lowest volatility for each target mean from "
                    "minimum variance to the highest attainable mean. Overlapping "
                    "strategies share a marker location. Change the seed to redraw only the dots.")
         if len(frontier) == 1:
@@ -351,9 +411,17 @@ else:
                 f"Found {len(common)}. Increase the historical period or shorten training.")
     else:
         with st.spinner("Rebalancing portfolios…"):
-            summary, paths_bt, trades = backtest(
-                result.aligned, benchmark, window=window, months=months, bps=fee,
-                capital=capital, rate=rf, custom=weights if mode == "Custom" else None)
+            options = dict(window=window, months=months, bps=fee, capital=capital,
+                           rate=rf, custom=weights if mode == "Custom" else None)
+            try:
+                summary, paths_bt, trades = backtest(result.aligned, benchmark,
+                                                     mandate=mandate, **options)
+            except GuidedError as exc:
+                st.warning(f"Guided backtest omitted for the entire period. {exc}")
+                summary, paths_bt, trades = backtest(result.aligned, benchmark, **options)
+        if "Guided" in paths_bt:
+            st.caption("Guided targets are refitted at every rebalance. Weights can drift "
+                       "beyond limits between trades. Preferences stay fixed throughout.")
         st.caption(f"Initial training through {common.index[window]:%Y-%m-%d} · "
                    f"Test {paths_bt.index[0]:%Y-%m-%d} to {paths_bt.index[-1]:%Y-%m-%d} · "
                    f"{len(paths_bt)-1} net returns · {ticker} benchmark")
