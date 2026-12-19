@@ -1,4 +1,5 @@
 """Fully invested long-only optimization using annual arithmetic moments."""
+
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -8,9 +9,13 @@ def optimize(mean, covariance, *, risk_free=None):
     """Minimize variance, or maximize positive Sharpe when a rate is supplied."""
     names = mean.index
     n = len(names)
-    if not n or not names.is_unique or any(
-        not axis.is_unique or set(axis) != set(names)
-        for axis in (covariance.index, covariance.columns)
+    if (
+        not n
+        or not names.is_unique
+        or any(
+            not axis.is_unique or set(axis) != set(names)
+            for axis in (covariance.index, covariance.columns)
+        )
     ):
         raise ValueError("Check ticker labels.")
     mu = mean.to_numpy(dtype=float)
@@ -35,15 +40,21 @@ def optimize(mean, covariance, *, risk_free=None):
         start[target.argmax()] = 1.0
 
     result = minimize(
-        lambda x: float(x @ q @ x), start, jac=lambda x: 2 * q @ x,
-        method="SLSQP", bounds=[(0, None)] * n,
-        constraints=[{"type": "eq", "fun": lambda x: target @ x - 1,
-                      "jac": lambda x: target}],
+        lambda x: float(x @ q @ x),
+        start,
+        jac=lambda x: 2 * q @ x,
+        method="SLSQP",
+        bounds=[(0, None)] * n,
+        constraints=[{"type": "eq", "fun": lambda x: target @ x - 1, "jac": lambda x: target}],
         options={"maxiter": 1000, "ftol": 1e-12},
     )
     x = result.x
-    if (not result.success or not np.isfinite(x).all() or x.min() < -1e-8
-            or abs(target @ x - 1) > 1e-7):
+    if (
+        not result.success
+        or not np.isfinite(x).all()
+        or x.min() < -1e-8
+        or abs(target @ x - 1) > 1e-7
+    ):
         raise ValueError(f"Optimization failed. {result.message}")
     w = np.maximum(x, 0)
     w /= w.sum()

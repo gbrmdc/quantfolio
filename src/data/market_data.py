@@ -1,4 +1,5 @@
 """Adjusted daily closes for a user-selected basket of US stocks and ETFs."""
+
 import re
 import sqlite3
 import time
@@ -41,8 +42,14 @@ def download(symbols, period):
     import yfinance as yf
 
     return yf.download(
-        symbols, period=period, interval="1d", auto_adjust=True,
-        group_by="column", multi_level_index=True, progress=False, timeout=12,
+        symbols,
+        period=period,
+        interval="1d",
+        auto_adjust=True,
+        group_by="column",
+        multi_level_index=True,
+        progress=False,
+        timeout=12,
     )
 
 
@@ -56,8 +63,9 @@ def _align(raw, symbols):
     close = close.where(np.isfinite(close) & (close > 0))
     missing = close.columns[close.isna().all()].tolist()
     if missing:
-        raise MarketDataError("No usable prices for " + ", ".join(missing)
-                              + ". Check the symbols or retry later.")
+        raise MarketDataError(
+            "No usable prices for " + ", ".join(missing) + ". Check the symbols or retry later."
+        )
     close.index = pd.to_datetime(close.index, errors="coerce")
     valid = close.loc[close.index.notna()].sort_index()
     valid = valid.loc[~valid.index.duplicated(keep="last")]
@@ -81,8 +89,9 @@ def get_prices(tickers, period, *, refresh=False, db=DB, fetch=download):
     with closing(sqlite3.connect(db)) as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS snapshots
                      (id TEXT PRIMARY KEY, fetched REAL, dropped INTEGER, payload TEXT)""")
-        row = conn.execute("SELECT fetched, dropped, payload FROM snapshots WHERE id=?",
-                           (key,)).fetchone()
+        row = conn.execute(
+            "SELECT fetched, dropped, payload FROM snapshots WHERE id=?", (key,)
+        ).fetchone()
         if not refresh and row and 0 <= time.time() - row[0] < 3600:
             prices = pd.read_csv(StringIO(row[2]), index_col=0, parse_dates=[0])[symbols]
             return Snapshot(prices.dropna(), row[0], True, row[1], prices)
@@ -95,6 +104,8 @@ def get_prices(tickers, period, *, refresh=False, db=DB, fetch=download):
         now = time.time()
         with conn:
             conn.execute("DELETE FROM snapshots WHERE fetched <= ?", (now - 3600,))
-            conn.execute("INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?, ?)",
-                         (key, now, dropped, prices.to_csv()))
+            conn.execute(
+                "INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?, ?)",
+                (key, now, dropped, prices.to_csv()),
+            )
         return Snapshot(prices.dropna(), now, False, dropped, prices)

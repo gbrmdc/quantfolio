@@ -1,4 +1,5 @@
 """Fully invested, long-only portfolios with constant target weights."""
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -33,9 +34,15 @@ def moments(mean, covariance, weights):
 def build_portfolio(returns, capital, weights=None):
     if not np.isfinite(capital) or capital <= 0:
         raise ValueError("Enter positive starting capital.")
-    if (len(returns) < 2 or returns.empty or not returns.columns.is_unique
-            or not returns.index.is_unique or not returns.index.is_monotonic_increasing
-            or not np.isfinite(returns.to_numpy()).all() or (returns < -1).any().any()):
+    if (
+        len(returns) < 2
+        or returns.empty
+        or not returns.columns.is_unique
+        or not returns.index.is_unique
+        or not returns.index.is_monotonic_increasing
+        or not np.isfinite(returns.to_numpy()).all()
+        or (returns < -1).any().any()
+    ):
         raise ValueError("Provide at least two complete, ordered simple returns.")
     assets = returns.columns
     w = equal_weights(assets) if weights is None else pd.Series(weights, dtype=float)

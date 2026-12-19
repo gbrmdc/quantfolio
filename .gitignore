@@ -53,3 +53,23 @@ coverage.xml
 
 # Generated reports
 reports/
+# Quantfolio - local environments, credentials, market data and test output
+.venv*/
+venv/
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+!.streamlit/
+!.streamlit/config.toml
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+/data/*.sqlite*
+/data/*.db*
+.DS_Store

@@ -1,4 +1,5 @@
 """One-day loss estimates and path-dependent portfolio statistics."""
+
 from statistics import NormalDist
 
 import numpy as np
@@ -11,9 +12,15 @@ def risk_report(daily, confidence=95, annual_target=0.0):
     """Use simple returns, integer confidence in percent and a decimal target."""
     if confidence not in (95, 99) or not np.isfinite(annual_target):
         raise ValueError("Choose 95 or 99 and a finite annual target.")
-    if (daily.empty or len(daily) < 2 or not daily.columns.is_unique
-            or not daily.index.is_unique or not daily.index.is_monotonic_increasing
-            or not np.isfinite(daily.to_numpy()).all() or (daily < -1).any().any()):
+    if (
+        daily.empty
+        or len(daily) < 2
+        or not daily.columns.is_unique
+        or not daily.index.is_unique
+        or not daily.index.is_monotonic_increasing
+        or not np.isfinite(daily.to_numpy()).all()
+        or (daily < -1).any().any()
+    ):
         raise ValueError("Use complete, ordered simple returns of at least -100%.")
 
     # Empirical inverse CDF and integral over exactly the worst tail mass.
@@ -35,14 +42,17 @@ def risk_report(daily, confidence=95, annual_target=0.0):
     growth = wealth.iloc[-1] ** (YEAR / len(daily)) - 1
     shortfall = (daily - annual_target / YEAR).clip(upper=0)
     downside = np.sqrt(YEAR * shortfall.pow(2).mean())
-    report = pd.DataFrame({
-        "Historical VaR": historical,
-        "Historical CVaR": expected_shortfall,
-        "Normal VaR": z * sigma - mean,
-        "Normal CVaR": normal.pdf(z) * sigma * 100 / (100 - confidence) - mean,
-        "Max drawdown": depth.abs(),
-        "Downside deviation": downside,
-        "Sortino": (mean * YEAR - annual_target) / downside.where(downside > 1e-12),
-        "Calmar": growth / depth.where(depth > 1e-12),
-    }, index=daily.columns).rename_axis("Strategy")
+    report = pd.DataFrame(
+        {
+            "Historical VaR": historical,
+            "Historical CVaR": expected_shortfall,
+            "Normal VaR": z * sigma - mean,
+            "Normal CVaR": normal.pdf(z) * sigma * 100 / (100 - confidence) - mean,
+            "Max drawdown": depth.abs(),
+            "Downside deviation": downside,
+            "Sortino": (mean * YEAR - annual_target) / downside.where(downside > 1e-12),
+            "Calmar": growth / depth.where(depth > 1e-12),
+        },
+        index=daily.columns,
+    ).rename_axis("Strategy")
     return report, drawdown

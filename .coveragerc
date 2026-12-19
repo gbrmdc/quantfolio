@@ -1,0 +1,9 @@
+[run]
+branch = True
+source = src, app
+
+[report]
+include_namespace_packages = True
+show_missing = True
+precision = 2
+fail_under = 85
