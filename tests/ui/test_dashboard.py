@@ -33,12 +33,14 @@ def dashboard(monkeypatch):
 
     monkeypatch.setattr(market_data, "get_prices", fetch)
     path = Path(__file__).resolve().parents[2] / "app.py"
-    return AppTest.from_file(str(path), default_timeout=45)
+    ui = AppTest.from_file(str(path), default_timeout=45).run()
+    return ui.sidebar.selectbox[0].set_value("Yahoo Finance")
 
 
 def test_overview(dashboard):
     ui = dashboard.run()
     assert not ui.exception
+    assert all(field.label != "API key" for field in ui.sidebar.text_input)
     assert [tab.label for tab in ui.tabs] == SECTIONS
     assert [m.label for m in ui.tabs[0].metric] == [
         "Ending value",
@@ -51,7 +53,7 @@ def test_overview(dashboard):
 
 def test_short_period(dashboard):
     ui = dashboard.run()
-    ui.sidebar.selectbox[0].set_value("1mo").run()
+    ui.sidebar.selectbox[1].set_value("1mo").run()
     assert not ui.exception
     assert any("Market analytics" in msg.value for msg in ui.info)
     assert not ui.tabs[-1].button
