@@ -8,7 +8,6 @@
 [![92.54% local coverage](docs/badges/coverage.svg)](docs/engineering.md)
 
 [Streamlit App](https://quantfoli0.streamlit.app) · [Sample report · 12 pages](docs/Quantfolio_sample.pdf) · [Financial models](docs/methodology.md) · [Architecture and tests](docs/engineering.md) · [Gabriel Milani](https://www.linkedin.com/in/gbrmdc/)
-<!-- Add the verified Streamlit deployment URL to the links above after publication. -->
 
 Quantfolio is a Python and Streamlit application for US stocks and ETFs. It uses adjusted closing prices to compare equal weights, user-defined allocations, minimum variance and maximum Sharpe portfolios. Guided mode adds sector preferences and risk constraints. Each analysis can be exported as a PDF or explored through CSV files.
 
