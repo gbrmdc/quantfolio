@@ -7,8 +7,9 @@ from src.data.market_data import MarketDataError, clean_prices, get_prices, norm
 
 
 def sample():
-    frame = pd.DataFrame({"AAPL": [10, 11, 12], "SPY": [20, None, 25]},
-                         index=pd.date_range("2026-01-05", periods=3))
+    frame = pd.DataFrame(
+        {"AAPL": [10, 11, 12], "SPY": [20, None, 25]}, index=pd.date_range("2026-01-05", periods=3)
+    )
     return pd.concat({"Close": frame}, axis=1)
 
 
@@ -60,5 +61,4 @@ def test_expiry(tmp_path):
 
 def test_failure(tmp_path):
     with pytest.raises(MarketDataError, match="unavailable"):
-        get_prices(["SPY"], "1y", db=tmp_path / "test.sqlite",
-                   fetch=Mock(side_effect=TimeoutError))
+        get_prices(["SPY"], "1y", db=tmp_path / "test.sqlite", fetch=Mock(side_effect=TimeoutError))

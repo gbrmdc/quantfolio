@@ -1,4 +1,5 @@
 """Long-only risk/return map using annual arithmetic moments."""
+
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -32,10 +33,12 @@ def risk_map(mean, covariance, *, points=41, samples=2000, seed=42):
             start = (1 - fraction) * low + fraction * high
             b = a @ start
             fit = minimize(
-                lambda w: w @ q @ w, start, jac=lambda w: 2 * q @ w,
-                bounds=[(0, 1)] * len(mu), method="SLSQP",
-                constraints={"type": "eq", "fun": lambda w: a @ w - b,
-                             "jac": lambda w: a},
+                lambda w: w @ q @ w,
+                start,
+                jac=lambda w: 2 * q @ w,
+                bounds=[(0, 1)] * len(mu),
+                method="SLSQP",
+                constraints={"type": "eq", "fun": lambda w: a @ w - b, "jac": lambda w: a},
                 options={"ftol": 1e-12, "maxiter": 500},
             )
             if not fit.success or not np.allclose(a @ fit.x, b, atol=1e-8, rtol=0):
@@ -43,8 +46,7 @@ def risk_map(mean, covariance, *, points=41, samples=2000, seed=42):
             rows.append(fit.x)
         rows.append(high)
         # Singular covariance can give several means at the same minimum risk.
-        rows = [w for w, nxt in zip(rows, rows[1:])
-                if nxt @ q @ nxt - w @ q @ w > 1e-12] + [high]
+        rows = [w for w, nxt in zip(rows, rows[1:]) if nxt @ q @ nxt - w @ q @ w > 1e-12] + [high]
 
     def summarize(weights):
         variance = np.einsum("ij,ij->i", weights @ cov, weights)

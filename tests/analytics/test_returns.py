@@ -7,17 +7,18 @@ from src.data.market_data import get_prices
 
 
 def sample():
-    r = np.tile([.1, -.1], 15)
-    return pd.DataFrame({"A": np.r_[100, 100 * (1 + r).cumprod()],
-                         "B": np.r_[100, 100 * (1 - r).cumprod()]},
-                        index=pd.bdate_range("2025-01-02", periods=31))
+    r = np.tile([0.1, -0.1], 15)
+    return pd.DataFrame(
+        {"A": np.r_[100, 100 * (1 + r).cumprod()], "B": np.r_[100, 100 * (1 - r).cumprod()]},
+        index=pd.bdate_range("2025-01-02", periods=31),
+    )
 
 
 def test_amzn_lab_rounded_prices():
     prices = pd.DataFrame({"AMZN": [172.86, 172.50, 173.79]})
     simple, log = daily_returns(prices)
     # The lab prints prices to cents, but computes with full precision.
-    np.testing.assert_allclose(log.AMZN, [-.0020761, .0074476], atol=6e-5)
+    np.testing.assert_allclose(log.AMZN, [-0.0020761, 0.0074476], atol=6e-5)
     np.testing.assert_allclose(np.expm1(log), simple, atol=1e-12)
 
 
@@ -33,17 +34,17 @@ def test_short_window():
 
 def test_growth():
     a = analyze(sample()).summary.loc["A"]
-    assert a["Cumulative"] == pytest.approx(.99**15 - 1)
-    assert a["Annualized growth"] == pytest.approx(.99**126 - 1)
+    assert a["Cumulative"] == pytest.approx(0.99**15 - 1)
+    assert a["Annualized growth"] == pytest.approx(0.99**126 - 1)
     assert a["Annualized arithmetic mean"] == pytest.approx(0, abs=1e-12)
 
 
 def test_risk():
     result = analyze(sample())
-    variance = .01 * 30 / 29 * 252
+    variance = 0.01 * 30 / 29 * 252
     assert result.covariance.loc["A", "B"] == pytest.approx(-variance)
     assert result.correlation.loc["A", "B"] == pytest.approx(-1)
-    assert result.summary.loc["A", "Annualized volatility"] == pytest.approx(variance**.5)
+    assert result.summary.loc["A", "Annualized volatility"] == pytest.approx(variance**0.5)
 
 
 def test_cache_preserves_missing_dates(tmp_path):

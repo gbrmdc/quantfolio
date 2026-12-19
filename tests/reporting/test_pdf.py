@@ -12,17 +12,31 @@ from src.reporting.pdf import TITLES, build_pdf
 def inputs(n=1):
     dates = pd.bdate_range("2024-01-02", periods=41)
     tickers = [f"ETF{i}" for i in range(n)]
-    daily = pd.DataFrame({"Custom": np.tile([.01, -.02], 20)}, index=dates[1:])
+    daily = pd.DataFrame({"Custom": np.tile([0.01, -0.02], 20)}, index=dates[1:])
     risk, dd = risk_report(daily)
-    curves = ((1+daily).cumprod()*10000).reindex(dates, fill_value=10000)
-    comparison = pd.DataFrame({"Annual mean": [-1.26], "Annual volatility": [.24],
-                               "Sharpe": [np.nan], "Ending value": [curves.iloc[-1,0]]},
-                              index=["Custom"])
-    return dict(mode="Custom", capital=10000, risk_free=.04, confidence=95,
-                correlation=pd.DataFrame(np.eye(n), index=tickers, columns=tickers),
-                targets=pd.DataFrame({"Custom": [1/n]*n}, index=tickers),
-                comparison=comparison, curves=curves, risk=risk,
-                drawdowns=dd.reindex(dates, fill_value=0), source="Synthetic test prices")
+    curves = ((1 + daily).cumprod() * 10000).reindex(dates, fill_value=10000)
+    comparison = pd.DataFrame(
+        {
+            "Annual mean": [-1.26],
+            "Annual volatility": [0.24],
+            "Sharpe": [np.nan],
+            "Ending value": [curves.iloc[-1, 0]],
+        },
+        index=["Custom"],
+    )
+    return dict(
+        mode="Custom",
+        capital=10000,
+        risk_free=0.04,
+        confidence=95,
+        correlation=pd.DataFrame(np.eye(n), index=tickers, columns=tickers),
+        targets=pd.DataFrame({"Custom": [1 / n] * n}, index=tickers),
+        comparison=comparison,
+        curves=curves,
+        risk=risk,
+        drawdowns=dd.reindex(dates, fill_value=0),
+        source="Synthetic test prices",
+    )
 
 
 @pytest.fixture(scope="module")
@@ -56,9 +70,14 @@ def test_linkedin_footer(pdf):
         assert actions[0]["/S"] == "/URI" and actions[0]["/URI"] == url
 
 
-@pytest.mark.parametrize("index, expected", [(4,"Frontier unavailable"),
-                                           (6,"Market statistics unavailable"),
-                                           (9,"No walk-forward results")])
+@pytest.mark.parametrize(
+    "index, expected",
+    [
+        (4, "Frontier unavailable"),
+        (6, "Market statistics unavailable"),
+        (9, "No walk-forward results"),
+    ],
+)
 def test_unavailable_sections(pdf, index, expected):
     assert expected in pdf.pages[index].extract_text()
 

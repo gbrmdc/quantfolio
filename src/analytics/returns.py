@@ -1,4 +1,5 @@
 """Asset-level estimates. Inputs are adjusted daily prices, outputs are decimals."""
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,13 +35,17 @@ def daily_returns(prices):
 def analyze(prices):
     simple, log = daily_returns(prices)
     if len(simple) < MIN_RETURNS:
-        raise ValueError(f"{len(simple)} complete returns available. "
-                         f"Choose a longer period for at least {MIN_RETURNS}.")
-    summary = pd.DataFrame({
-        "Cumulative": (1 + simple).prod() - 1,
-        "Annualized growth": np.expm1(YEAR * log.mean()),
-        "Annualized arithmetic mean": YEAR * simple.mean(),
-        "Annualized volatility": simple.std(ddof=1) * np.sqrt(YEAR),
-        "Annualized mean log return": YEAR * log.mean(),
-    })
+        raise ValueError(
+            f"{len(simple)} complete returns available. "
+            f"Choose a longer period for at least {MIN_RETURNS}."
+        )
+    summary = pd.DataFrame(
+        {
+            "Cumulative": (1 + simple).prod() - 1,
+            "Annualized growth": np.expm1(YEAR * log.mean()),
+            "Annualized arithmetic mean": YEAR * simple.mean(),
+            "Annualized volatility": simple.std(ddof=1) * np.sqrt(YEAR),
+            "Annualized mean log return": YEAR * log.mean(),
+        }
+    )
     return Analytics(simple, log, summary, simple.cov() * YEAR, simple.corr())
