@@ -20,6 +20,8 @@ flowchart TD
     View --> PDF["In-memory PDF on request"]
 ```
 
+The diagram describes local Yahoo Finance mode. The [public demo](../demo.py) defaults to simulated prices and also offers session-only Twelve Data access. Its synthetic mode replaces the provider and SQLite steps with [deterministic simulated prices](../src/data/demo.py). It uses the same analytics and report generator.
+
 The full-sample and rolling calculations start from the same price history. At each rolling rebalance the optimizer receives a training slice. Passing full-sample optimized weights to the backtest would leak later prices into earlier decisions.
 
 ## Code map
@@ -37,16 +39,17 @@ The full-sample and rolling calculations start from the same price history. At e
 
 ## Data and cache policy
 
-- Enter 1 to 20 distinct symbols. The request key includes the period and sorted symbols. A cache hit restores the requested column order.
-- Adjusted daily prices are stored in `data/market.sqlite` for one hour. **Refresh prices** requests a fresh snapshot. Cached history is local to the running instance.
-- Streamlit caches the frontier and rolling test separately for 15 minutes, with up to 12 entries each. Changing the underlying data or a relevant input produces a new key. The benchmark name is passed separately so equal values with different ticker labels remain distinct.
+- [Twelve Data](../src/data/twelve.py) uses a [session controller](../src/ui/sources.py) and bypasses SQLite and both shared calculation caches. See [deployment notes](deployment.md) for the provider gate and quota handling.
+- Enter 1 to 20 distinct symbols. For Yahoo Finance only, the request key includes the period and sorted symbols. A cache hit restores the requested column order.
+- Yahoo Finance adjusted daily prices are stored in `data/market.sqlite` for one hour. **Refresh prices** requests a fresh snapshot. Cached history is local to the running instance.
+- For Demo and Yahoo Finance, Streamlit caches the frontier and rolling test separately for 15 minutes, with up to 12 entries each. Changing the underlying data or a relevant input produces a new key. The benchmark name is passed separately so equal values with different ticker labels remain distinct.
 - The app builds the report in memory only when requested. A failed optimization or unavailable benchmark can leave a section unavailable. The report states what is missing.
 
 ## Validation
 
-The local Python 3.12 run passed **118 tests**, with **91.55% combined statement and branch coverage**. The [coverage configuration](../.coveragerc) sets an 85% overall threshold. The badges are static snapshots. Refresh them after rerunning the suite if the figures change.
+The local Python 3.12 run passed **137 tests**, with **92.54% combined statement and branch coverage**. The [coverage configuration](../.coveragerc) sets an 85% overall threshold. The badges are static snapshots. Refresh them after rerunning the suite if the figures change.
 
-The [GitHub Actions workflow](../.github/workflows/ci.yml) runs for pull requests into main, pushes to main and manual dispatches. It installs development dependencies, checks package consistency and Ruff, runs offline tests, then probes the Streamlit health endpoint. A health response verifies server startup. The UI tests separately exercise the application with synthetic data.
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs for pull requests into main, pushes to main and manual dispatches. It installs development dependencies, checks package consistency and Ruff, runs offline tests, then probes the public demo health endpoint. A health response verifies server startup. The UI tests separately exercise the application with synthetic data.
 
 | Failure mode | Check |
 |---|---|

@@ -1,8 +1,10 @@
 [run]
 branch = True
-source = src, app
+source = .
+omit = tests/*, .venv*/*, venv/*, **/site-packages/*
 
 [report]
+include = app.py, demo.py, src/*
 include_namespace_packages = True
 show_missing = True
 precision = 2

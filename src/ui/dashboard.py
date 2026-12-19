@@ -116,8 +116,12 @@ def overview(mode, capital, selected, curve, risk, excluded, source, stamp):
     if excluded:
         st.warning(f"{excluded} incomplete intervals excluded. Only shared returns are compounded.")
     st.caption(
-        f"{source} · Basket retrieved {stamp:%d %b %Y, %H:%M UTC} · "
-        "Open Backtesting to compare out-of-sample results after fees."
+        (
+            f"{source} · Last retrieval {stamp:%d %b %Y, %H:%M UTC} · "
+            if stamp
+            else "Synthetic demo · "
+        )
+        + "Open Backtesting to compare out-of-sample results after fees."
     )
 
 

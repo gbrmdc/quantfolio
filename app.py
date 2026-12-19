@@ -5,19 +5,41 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from src.analytics.backtest import backtest
 from src.analytics.benchmark import capm, matched_returns
 from src.analytics.portfolio import build_portfolio
 from src.analytics.returns import YEAR, analyze
 from src.analytics.risk import risk_report
+from src.data.demo import demo_prices
 from src.data.market_data import PERIODS, MarketDataError, get_prices, normalize
+from src.optimization.frontier import risk_map
 from src.optimization.guided import HORIZONS, PROFILES, SECTORS, GuidedError, Mandate
 from src.optimization.markowitz import optimize
 from src.reporting.pdf import build_pdf
 from src.ui.calculations import cached_backtest, cached_frontier
 from src.ui.dashboard import SECTIONS, masthead, overview, report_status
+from src.ui.sources import choose_source, private_loader
 
 st.set_page_config(page_title="Quantfolio", layout="wide")
 masthead()
+provider = choose_source(globals().get("PUBLIC_APP", False))
+demo_mode = provider == "Demo"
+private = provider == "Twelve Data"
+yahoo = provider == "Yahoo Finance"
+load_prices = get_prices if yahoo else demo_prices
+prefix = "synthetic_" if demo_mode else "twelve_" if private else ""
+run_frontier = risk_map if private else cached_frontier
+run_backtest = backtest if private else cached_backtest
+if private:
+    connection_panel = st.sidebar.container()
+    st.info(
+        "Private session · Adjusted daily prices from [Twelve Data](https://twelvedata.com/). Periods use approximate trading-day counts. Exports contain portfolio results only."
+    )
+if demo_mode:
+    st.info(
+        "Interactive demo · All prices are simulated. Symbols are labels only. "
+        "No historical or live quotes are used."
+    )
 with st.sidebar:
     st.subheader("Portfolio settings")
     guided = st.radio("Portfolio mode", ["Manual", "Guided"]) == "Guided"
@@ -68,16 +90,26 @@ with st.sidebar:
         )
         / 100
     )
-    refresh = st.button("Refresh prices", width="stretch")
-    st.caption("Prices are cached for one hour.")
+    refresh = False if not yahoo else st.button("Refresh prices", width="stretch")
+    st.caption(
+        "Fixed sample ending 31 Oct 2025 · Seed 42"
+        if demo_mode
+        else "No shared price cache."
+        if private
+        else "Prices are cached for one hour."
+    )
     st.markdown("[Gabriel Milani ↗](https://www.linkedin.com/in/gbrmdc/)")
+options_data = {} if not yahoo else {"refresh": refresh}
 assets += [item for item in extra.split(",") if item.strip()]
-if not assets:
+if not assets and not private:
     st.info("Select at least one asset.")
     st.stop()
 try:
     with st.spinner("Loading adjusted prices…"):
-        result = get_prices(assets, period, refresh=refresh)
+        if private:
+            with connection_panel:
+                load_prices = private_loader(assets, proxy, period)
+        result = load_prices(assets, period, **options_data)
 except MarketDataError as error:
     st.warning(str(error))
     st.stop()
@@ -86,14 +118,28 @@ except (sqlite3.Error, OSError):
     st.stop()
 
 prices = result.prices
-source = "SQLite cache" if result.cached else "Yahoo Finance"
+source = (
+    "Synthetic demo"
+    if demo_mode
+    else "Twelve Data"
+    if private
+    else "SQLite cache"
+    if result.cached
+    else "Yahoo Finance"
+)
 stamp = datetime.fromtimestamp(result.fetched_at, timezone.utc)
 
 notice = st.empty()
 home, builder, market_tab, optimization, risk_tab, testing, reports = st.tabs(SECTIONS)
 
 with market_tab:
-    st.caption(f"{source} · Retrieved {stamp:%Y-%m-%d %H:%M UTC} · Cache lifetime 1 hour")
+    st.caption(
+        "Simulated weekday prices · No exchange holiday calendar."
+        if demo_mode
+        else f"Twelve Data · Last request {stamp:%Y-%m-%d %H:%M UTC}"
+        if private
+        else f"{source} · Retrieved {stamp:%Y-%m-%d %H:%M UTC} · Cache lifetime 1 hour"
+    )
     a, b, c = st.columns(3)
     a.metric("Assets", prices.shape[1])
     b.metric("Common trading dates", len(prices))
@@ -109,8 +155,9 @@ with market_tab:
         "Each line represents a separate investment."
     )
     st.line_chart(prices.div(prices.iloc[0]).mul(100))
-    with st.expander("Adjusted closing prices (USD)"):
-        st.dataframe(prices.iloc[::-1].round(2))
+    if yahoo:
+        with st.expander("Adjusted closing prices (USD)"):
+            st.dataframe(prices.iloc[::-1].round(2))
 
     st.divider()
     st.subheader("Risk & return")
@@ -140,16 +187,17 @@ with market_tab:
         st.dataframe(stats.correlation.style.format("{:.3f}", na_rep="Undefined"))
     else:
         st.dataframe(stats.covariance.style.format("{:.6f}"))
-    with st.expander("Daily returns"):
-        kind = st.radio("Return type", ["Simple", "Log"], horizontal=True)
-        daily = stats.simple if kind == "Simple" else stats.log
-        st.dataframe(daily.iloc[::-1].style.format("{:.4%}"))
-        st.download_button(
-            "Download daily returns",
-            daily.to_csv().encode(),
-            file_name=f"{kind.lower()}_returns.csv",
-            mime="text/csv",
-        )
+    if yahoo:
+        with st.expander("Daily returns"):
+            kind = st.radio("Return type", ["Simple", "Log"], horizontal=True)
+            daily = stats.simple if kind == "Simple" else stats.log
+            st.dataframe(daily.iloc[::-1].style.format("{:.4%}"))
+            st.download_button(
+                "Download daily returns",
+                daily.to_csv().encode(),
+                file_name=prefix + f"{kind.lower()}_returns.csv",
+                mime="text/csv",
+            )
 
 
 with builder:
@@ -224,7 +272,7 @@ with builder:
             )
             .to_csv()
             .encode(),
-            file_name="guided.csv",
+            file_name=prefix + "guided.csv",
             mime="text/csv",
         )
     if mode == "Custom":
@@ -263,7 +311,7 @@ with builder:
     st.download_button(
         "Download target allocation",
         selected.allocation.to_csv().encode(),
-        file_name="allocation.csv",
+        file_name=prefix + "allocation.csv",
         mime="text/csv",
     )
     st.subheader("Portfolio value (USD)")
@@ -332,7 +380,7 @@ with optimization:
     st.download_button(
         "Download strategy weights",
         targets.to_csv().encode(),
-        file_name="strategy_weights.csv",
+        file_name=prefix + "strategy_weights.csv",
         mime="text/csv",
     )
     curves = pd.DataFrame({name: p.wealth for name, p in strategies.items()})
@@ -354,7 +402,7 @@ with optimization:
         count = left.selectbox("Random portfolios", [500, 1000, 2000, 4000], index=2)
         seed = right.number_input("Random seed", min_value=0, max_value=2147483647, value=42)
         try:
-            frontier, cloud = cached_frontier(
+            frontier, cloud = run_frontier(
                 stats.simple.mean() * YEAR, stats.covariance, samples=count, seed=seed
             )
         except ValueError as exc:
@@ -405,7 +453,7 @@ with optimization:
                 st.download_button(
                     f"Download {label} portfolios",
                     frame.to_csv(index=False).encode(),
-                    file_name=label.lower().replace(" ", "_") + ".csv",
+                    file_name=prefix + label.lower().replace(" ", "_") + ".csv",
                     mime="text/csv",
                 )
 
@@ -420,7 +468,7 @@ with market_tab:
             benchmark = result.aligned[ticker]
             st.caption(f"{ticker} is both the benchmark and an investable asset in this basket.")
         else:
-            benchmark = get_prices([ticker], period, refresh=refresh).aligned[ticker]
+            benchmark = load_prices([ticker], period, **options_data).aligned[ticker]
             st.caption(f"{ticker} is used only for comparison. Portfolio weights are unchanged.")
         portfolio_daily = pd.DataFrame({name: p.daily for name, p in strategies.items()})
         matched, market, start = matched_returns(result.aligned, benchmark, portfolio_daily)
@@ -476,15 +524,16 @@ with market_tab:
         st.download_button(
             "Download benchmark metrics",
             metrics.to_csv().encode(),
-            file_name=f"capm_{ticker}.csv",
+            file_name=prefix + f"capm_{ticker}.csv",
             mime="text/csv",
         )
-        st.download_button(
-            "Download growth comparison",
-            growth.to_csv(index_label="Date").encode(),
-            file_name=f"growth_{ticker}.csv",
-            mime="text/csv",
-        )
+        if yahoo:
+            st.download_button(
+                "Download growth comparison",
+                growth.to_csv(index_label="Date").encode(),
+                file_name=prefix + f"growth_{ticker}.csv",
+                mime="text/csv",
+            )
 
 
 with risk_tab:
@@ -554,15 +603,16 @@ with risk_tab:
         report.assign(confidence_pct=confidence, annual_target=rf, observations=len(risk_daily))
         .to_csv()
         .encode(),
-        file_name=f"risk_{confidence}.csv",
+        file_name=prefix + f"risk_{confidence}.csv",
         mime="text/csv",
     )
-    st.download_button(
-        "Download drawdowns",
-        underwater.to_csv(index_label="Date").encode(),
-        file_name="drawdowns.csv",
-        mime="text/csv",
-    )
+    if yahoo:
+        st.download_button(
+            "Download drawdowns",
+            underwater.to_csv(index_label="Date").encode(),
+            file_name=prefix + "drawdowns.csv",
+            mime="text/csv",
+        )
 
 
 with home:
@@ -574,7 +624,7 @@ with home:
         report.loc[mode],
         excluded,
         source,
-        stamp,
+        None if demo_mode else stamp,
     )
 
 with testing:
@@ -633,14 +683,12 @@ with testing:
                     custom=weights if mode == "Custom" else None,
                 )
                 try:
-                    summary, paths_bt, trades = cached_backtest(
+                    summary, paths_bt, trades = run_backtest(
                         result.aligned, benchmark, mandate=mandate, **options
                     )
                 except GuidedError as exc:
                     st.warning(f"Guided backtest omitted for the entire period. {exc}")
-                    summary, paths_bt, trades = cached_backtest(
-                        result.aligned, benchmark, **options
-                    )
+                    summary, paths_bt, trades = run_backtest(result.aligned, benchmark, **options)
             if "Guided" in paths_bt:
                 st.caption(
                     "Guided targets are refitted at every rebalance. Weights can drift "
@@ -673,10 +721,12 @@ with testing:
                 ("equity", paths_bt.rename_axis("Date")),
                 ("trades", trades),
             ]:
+                if not yahoo and key != "summary":
+                    continue
                 st.download_button(
                     f"Download backtest {key}",
                     frame.to_csv(index=key != "trades").encode(),
-                    file_name=f"backtest_{key}.csv",
+                    file_name=prefix + f"backtest_{key}.csv",
                     mime="text/csv",
                 )
 
@@ -723,9 +773,17 @@ with reports:
                 risk=report,
                 drawdowns=underwater,
                 profile=profile_text,
-                source=f"Yahoo Finance adjusted closes via yfinance. Basket retrieved "
-                f"{stamp:%d %b %Y at %H:%M UTC}. Period: {period}. "
-                f"Requested benchmark: {proxy.strip().upper()[:20]}.",
+                sample=demo_mode,
+                source=(
+                    f"Simulated weekday prices. Seed 42. Labels only. Period: {period}. "
+                    f"Requested benchmark: {proxy.strip().upper()[:20]}."
+                    if demo_mode
+                    else f"Twelve Data adjusted closes. Last request {stamp:%d %b %Y %H:%M UTC}. Period: {period}. Benchmark: {ticker}."
+                    if private
+                    else f"Yahoo Finance adjusted closes via yfinance. Basket retrieved "
+                    f"{stamp:%d %b %Y at %H:%M UTC}. Period: {period}. "
+                    f"Requested benchmark: {proxy.strip().upper()[:20]}."
+                ),
                 frontier=(frontier, cloud, seed) if frontier is not None else None,
                 capm=(metrics, growth) if metrics is not None else None,
                 backtest=test_block,
@@ -734,7 +792,7 @@ with reports:
         st.download_button(
             "Download portfolio report",
             pdf_bytes,
-            file_name=f"Quantfolio_{prices.index[-1]:%Y%m%d}.pdf",
+            file_name=prefix + f"Quantfolio_{prices.index[-1]:%Y%m%d}.pdf",
             mime="application/pdf",
             on_click="ignore",
         )
